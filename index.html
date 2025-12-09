@@ -1,0 +1,544 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>聖誕點燈闖關遊戲</title>
+    <!-- 載入 Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- 載入 Noto Sans 字體 -->
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@300;700&display=swap" rel="stylesheet">
+    <!-- 載入 Phosphor Icons (用於聖誕樹和燈泡圖標) -->
+    <script src="https://unpkg.com/@phosphor-icons/web@2.1.1/dist/umd/index.umd.js"></script>
+
+    <style>
+        :root {
+            --christmas-red: #c81e1e;
+            --christmas-green: #047857;
+            --christmas-gold: #f59e0b;
+            --off-white: #fefefe;
+        }
+
+        body {
+            font-family: 'Noto Sans TC', sans-serif;
+            background-color: #0d1a2c; /* 深藍色夜空背景 */
+            color: var(--off-white);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            padding: 1rem;
+        }
+
+        .card {
+            background-color: rgba(255, 255, 255, 0.1);
+            backdrop-filter: blur(5px);
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            box-shadow: 0 10px 25px rgba(0, 0, 0, 0.5);
+            transition: all 0.3s ease-in-out;
+        }
+
+        .light-bulb {
+            transition: color 0.5s ease-in-out, transform 0.3s;
+            filter: drop-shadow(0 0 5px rgba(0, 0, 0, 0.5));
+        }
+
+        .light-on {
+            color: var(--christmas-gold) !important;
+            filter: drop-shadow(0 0 10px var(--christmas-gold)) drop-shadow(0 0 5px rgba(255, 255, 0, 0.8));
+            transform: scale(1.1);
+        }
+
+        .cta-button {
+            background: linear-gradient(145deg, var(--christmas-red), #991b1b);
+            color: white;
+            transition: all 0.3s;
+            box-shadow: 0 4px 10px rgba(0, 0, 0, 0.3);
+        }
+
+        .cta-button:hover {
+            box-shadow: 0 6px 15px rgba(200, 30, 30, 0.6);
+            transform: translateY(-2px);
+        }
+
+        .card-enter-active, .card-leave-active {
+            transition: opacity 0.5s, transform 0.5s;
+        }
+        .card-enter, .card-leave-to {
+            opacity: 0;
+            transform: scale(0.95);
+        }
+
+        /* 讓輸入框和按鈕更有聖誕氣息 */
+        input, button:not(.cta-button) {
+            border-radius: 0.5rem;
+            padding: 0.75rem 1rem;
+            border: 2px solid var(--christmas-green);
+            background-color: rgba(255, 255, 255, 0.9);
+            color: #333;
+            transition: all 0.2s;
+        }
+
+        input:focus {
+            outline: none;
+            border-color: var(--christmas-red);
+            box-shadow: 0 0 0 2px rgba(200, 30, 30, 0.3);
+        }
+
+        .success-message {
+            animation: pulse-glow 1.5s infinite alternate;
+        }
+
+        @keyframes pulse-glow {
+            from { text-shadow: 0 0 5px #fff; }
+            to { text-shadow: 0 0 15px var(--christmas-gold), 0 0 5px #fff; }
+        }
+    </style>
+
+    <!-- Firebase SDK 引入 -->
+    <script type="module">
+        // 導入 Firebase 模組
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, setDoc, getDoc } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        import { setLogLevel } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+
+        // 設定全局變數
+        window.firebaseApp = null;
+        window.db = null;
+        window.auth = null;
+        window.currentUserId = null;
+        window.isAuthReady = false;
+
+        // 獲取全局配置 (來自運行環境)
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+        const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : {};
+        const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+
+        setLogLevel('Debug'); // 開啟 Firebase Debug 模式
+
+        // 異步初始化 Firebase 服務與認證
+        async function initializeFirebase() {
+            try {
+                if (Object.keys(firebaseConfig).length > 0) {
+                    window.firebaseApp = initializeApp(firebaseConfig);
+                    window.db = getFirestore(window.firebaseApp);
+                    window.auth = getAuth(window.firebaseApp);
+                } else {
+                    console.error("Firebase config is missing.");
+                    return;
+                }
+
+                // 認證流程：使用 Custom Token 或匿名登入
+                await new Promise((resolve) => {
+                    onAuthStateChanged(window.auth, async (user) => {
+                        if (user) {
+                            window.currentUserId = user.uid;
+                        } else {
+                            if (initialAuthToken) {
+                                // 使用 Custom Token 登入
+                                await signInWithCustomToken(window.auth, initialAuthToken);
+                                window.currentUserId = window.auth.currentUser.uid;
+                            } else {
+                                // 匿名登入 (作為備用方案)
+                                const anonUser = await signInAnonymously(window.auth);
+                                window.currentUserId = anonUser.user.uid;
+                            }
+                        }
+                        window.isAuthReady = true;
+                        // 派發事件通知遊戲邏輯認證已完成
+                        document.dispatchEvent(new CustomEvent('authReady'));
+                        resolve();
+                    });
+                });
+
+            } catch (error) {
+                console.error("Firebase Initialization or Auth Error:", error);
+            }
+        }
+
+        initializeFirebase();
+
+        // 將 Firestore 相關函數和路徑生成器暴露給全局 scope
+        window.firestore = {
+            setDoc, getDoc, doc,
+            getDiscountCodePath: (userId) => {
+                // 公共資料路徑: /artifacts/{appId}/public/data/discount_codes/{userId}
+                return doc(window.db, `artifacts/${appId}/public/data/discount_codes`, userId);
+            }
+        };
+
+    </script>
+</head>
+<body>
+
+    <main class="w-full max-w-lg mx-auto p-6 md:p-10 card rounded-3xl">
+        <header class="text-center mb-8">
+            <h1 class="text-4xl md:text-5xl font-extrabold text-white leading-tight">
+                🎄 聖誕點燈挑戰 🎄
+            </h1>
+            <p class="text-gray-400 mt-2">點亮所有燈，領取你的聖誕禮物！</p>
+        </header>
+
+        <!-- 聖誕樹燈泡狀態顯示 -->
+        <div class="flex justify-around mb-8 p-4 bg-gray-800/50 rounded-xl border border-gray-700">
+            <!-- 燈泡 1: 聖誕知識問答 -->
+            <div class="flex flex-col items-center">
+                <i id="light1" class="ph-lightbulb-fill text-gray-500 text-3xl light-bulb"></i>
+                <span class="text-xs mt-1 text-gray-400">關卡 1</span>
+            </div>
+            <!-- 燈泡 2: 密碼解謎 -->
+            <div class="flex flex-col items-center">
+                <i id="light2" class="ph-lightbulb-fill text-gray-500 text-3xl light-bulb"></i>
+                <span class="text-xs mt-1 text-gray-400">關卡 2</span>
+            </div>
+            <!-- 燈泡 3: 資訊收集 (Email) -->
+            <div class="flex flex-col items-center">
+                <i id="light3" class="ph-lightbulb-fill text-gray-500 text-3xl light-bulb"></i>
+                <span class="text-xs mt-1 text-gray-400">關卡 3</span>
+            </div>
+            <!-- 燈泡 4: 最終獎勵星 -->
+            <div class="flex flex-col items-center">
+                <i id="light4" class="ph-star-fill text-gray-500 text-3xl light-bulb"></i>
+                <span class="text-xs mt-1 text-gray-400">禮物</span>
+            </div>
+        </div>
+
+        <!-- 遊戲主內容區域 -->
+        <div id="gameContainer" class="p-4 bg-gray-900/50 rounded-xl min-h-[250px] flex flex-col justify-center">
+            <!-- 初始載入畫面 -->
+            <div class="text-center text-gray-400">
+                <i class="ph-spinner-bold animate-spin text-4xl"></i>
+                <p class="mt-4">正在連接聖誕魔法...</p>
+            </div>
+        </div>
+
+        <!-- 訊息框 -->
+        <div id="messageBox" class="p-0 mt-4 text-center font-bold text-white overflow-hidden transition-all duration-300 rounded-xl"></div>
+
+        <!-- 認證狀態顯示 (用於偵錯與用戶識別) -->
+        <div id="authStatus" class="mt-4 p-2 text-center text-gray-500 bg-gray-900/30 rounded-lg overflow-x-auto">
+            <i class="ph-lock-key-open-bold mr-1"></i> 正在認證身份...
+        </div>
+
+    </main>
+
+    <!-- 遊戲邏輯與狀態 (移至 body 結束前，確保 DOM 元素已載入) -->
+    <script>
+        // --- 遊戲邏輯與狀態 ---
+        const GAME_STATES = ['START', 'Q1', 'Q2', 'Q3', 'COMPLETED'];
+        let gameState = GAME_STATES[0];
+        let lightsStatus = [false, false, false, false]; // 4 盞燈
+
+        // 硬編碼的挑戰答案
+        const ANSWERS = {
+            Q1: "紅色", // 聖誕老人衣服的顏色
+            Q2: "2025", // 聖誕密碼
+        };
+
+        // 在腳本執行時獲取 DOM 元素 (此時 DOM 已準備好)
+        const gameContainer = document.getElementById('gameContainer');
+
+        // 輔助函數：生成唯一折扣碼
+        function generateUniqueDiscountCode(userId) {
+            const timestamp = Date.now().toString(36).toUpperCase();
+            const random = Math.random().toString(36).substring(2, 8).toUpperCase();
+            // 格式: XMAS-年月-使用者ID片段-隨機碼 (增加唯一性)
+            const dateStr = new Date().toISOString().substring(0, 7).replace('-', '');
+            return `XMAS-${dateStr}-${userId.substring(0, 4)}-${random}`;
+        }
+
+        // 輔助函數：顯示自定義訊息 (替代 alert)
+        function showMessage(type, message) {
+            const messageBox = document.getElementById('messageBox');
+            if (messageBox) {
+                messageBox.textContent = message;
+                messageBox.className = 'p-3 rounded-xl transition-all duration-300 ' +
+                                        (type === 'success' ? 'bg-green-600' : 'bg-red-600');
+                setTimeout(() => { messageBox.textContent = ''; messageBox.className = 'p-0'; }, 3000);
+            }
+        }
+
+        // 主要函數：渲染遊戲介面
+        function renderGame() {
+            if (!gameContainer) {
+                console.error("gameContainer 元素未找到。");
+                return;
+            }
+
+            // 更新燈泡狀態
+            lightsStatus.forEach((on, index) => {
+                const bulb = document.getElementById(`light${index + 1}`);
+                if (bulb) {
+                    bulb.classList.toggle('light-on', on);
+                }
+            });
+
+            // 渲染主要內容
+            let content = '';
+            let title = '歡迎來到聖誕點燈挑戰！';
+
+            switch (gameState) {
+                case 'START':
+                    title = '開始您的聖誕旅程 🌟';
+                    content = `
+                        <p class="text-center mb-6 text-lg text-gray-300">
+                            完成以下三個簡單的聖誕挑戰，點亮所有燈泡，即可獲得您的專屬聖誕折扣碼！
+                        </p>
+                        <button onclick="startGame()" class="cta-button w-full py-3 rounded-xl font-bold text-xl">
+                            點擊開始挑戰 (關卡 1)
+                        </button>
+                    `;
+                    break;
+                case 'Q1':
+                    title = '關卡 1: 聖誕知識問答 🎅';
+                    content = `
+                        <p class="mb-4 text-center text-gray-300">
+                            💡 請問傳統聖誕老人服裝的主要顏色是什麼？
+                        </p>
+                        <div class="space-y-3">
+                            <label class="block">
+                                <input type="radio" name="q1_answer" value="藍色" class="mr-2"> 藍色
+                            </label>
+                            <label class="block">
+                                <input type="radio" name="q1_answer" value="綠色" class="mr-2"> 綠色
+                            </label>
+                            <label class="block">
+                                <input type="radio" name="q1_answer" value="紅色" class="mr-2"> 紅色
+                            </label>
+                            <label class="block">
+                                <input type="radio" name="q1_answer" value="金色" class="mr-2"> 金色
+                            </label>
+                        </div>
+                        <button onclick="checkAnswer('Q1')" class="cta-button mt-6 w-full py-3 rounded-xl font-bold">
+                            提交答案
+                        </button>
+                    `;
+                    break;
+                case 'Q2':
+                    title = '關卡 2: 密碼解謎 🔑';
+                    content = `
+                        <p class="mb-4 text-center text-gray-300">
+                            💡 聖誕節的年份密碼藏在樹下的禮物盒中，請輸入您找到的四位密碼！
+                        </p>
+                        <!-- 提示：這裏的密碼是 2025 -->
+                        <input type="number" id="q2_input" placeholder="請輸入四位數字 (提示: 2025)" class="w-full text-center text-2xl font-mono tracking-widest">
+                        <button onclick="checkAnswer('Q2')" class="cta-button mt-6 w-full py-3 rounded-xl font-bold">
+                            確認密碼
+                        </button>
+                    `;
+                    break;
+                case 'Q3':
+                    title = '關卡 3: 最終點亮挑戰 🎁';
+                    content = `
+                        <p class="mb-4 text-center text-gray-300">
+                            💡 最後一盞燈即將點亮！請留下您的信箱，以便未來接收更多驚喜優惠！
+                        </p>
+                        <input type="email" id="q3_input" placeholder="請輸入有效的電子郵件地址" class="w-full text-center">
+                        <button onclick="completeGame()" class="cta-button mt-6 w-full py-3 rounded-xl font-bold">
+                            完成挑戰，領取折扣碼！
+                        </button>
+                    `;
+                    break;
+                case 'COMPLETED':
+                    title = '挑戰完成！聖誕燈全部點亮！ ✨';
+                    content = `
+                        <div class="text-center p-6 bg-yellow-900/30 rounded-xl">
+                            <p class="text-2xl font-bold mb-4 success-message">恭喜您，聖誕奇蹟發生了！</p>
+                            <p class="text-gray-200 mb-6">
+                                這是您專屬的聖誕折扣碼，已安全儲存。請立即使用！
+                            </p>
+                            <div id="discountCodeDisplay" class="bg-gray-800 p-4 rounded-lg border-4 border-yellow-500 font-mono text-3xl mb-4 break-all">
+                                <!-- 載入中的圖標 -->
+                                <i class="ph-spinner-bold animate-spin text-yellow-500"></i>
+                            </div>
+                            <button onclick="copyCode()" class="bg-yellow-500 hover:bg-yellow-600 text-gray-900 py-2 px-6 rounded-lg font-bold transition-colors">
+                                <i class="ph-copy-bold mr-2"></i> 複製折扣碼
+                            </button>
+                        </div>
+                    `;
+                    break;
+            }
+
+            gameContainer.innerHTML = `
+                <h2 class="text-3xl font-bold text-center mb-6">${title}</h2>
+                ${content}
+            `;
+        }
+
+        // 啟動遊戲
+        function startGame() {
+            gameState = 'Q1';
+            renderGame();
+        }
+
+        // 檢查各關卡答案
+        function checkAnswer(stage) {
+            let isCorrect = false;
+
+            if (stage === 'Q1') {
+                const selected = document.querySelector('input[name="q1_answer"]:checked');
+                if (selected && selected.value === ANSWERS.Q1) {
+                    isCorrect = true;
+                    lightsStatus[0] = true;
+                    gameState = 'Q2';
+                }
+            } else if (stage === 'Q2') {
+                const input = document.getElementById('q2_input').value.trim();
+                if (input === ANSWERS.Q2) {
+                    isCorrect = true;
+                    lightsStatus[1] = true;
+                    gameState = 'Q3';
+                }
+            }
+
+            if (isCorrect) {
+                showMessage('success', '恭喜！點亮了一盞燈！進入下一關。');
+                renderGame();
+            } else {
+                showMessage('error', '答案錯誤，請再試一次。');
+            }
+        }
+
+        // 完成遊戲並生成折扣碼
+        async function completeGame() {
+            const emailInput = document.getElementById('q3_input');
+            const email = emailInput.value.trim();
+            if (!email || !email.includes('@')) {
+                showMessage('error', '請輸入有效的電子郵件！');
+                return;
+            }
+
+            // 點亮剩餘的燈 (總共 4 盞燈)
+            lightsStatus[2] = true;
+            lightsStatus[3] = true;
+
+            // 進入完成頁面
+            gameState = 'COMPLETED';
+            renderGame();
+
+            // 確保 Firebase 和用戶 ID 準備就緒
+            if (!window.isAuthReady || !window.currentUserId) {
+                showMessage('error', '系統認證中，請稍後重試。');
+                const discountCodeDisplay = document.getElementById('discountCodeDisplay');
+                if (discountCodeDisplay) discountCodeDisplay.textContent = 'LOADING...';
+                return;
+            }
+
+            const userId = window.currentUserId;
+            const discountCodePath = window.firestore.getDiscountCodePath(userId);
+            const discountCodeDisplay = document.getElementById('discountCodeDisplay');
+
+            try {
+                // 1. 檢查是否已經有折扣碼 (防止重複生成)
+                const docSnap = await window.firestore.getDoc(discountCodePath);
+                let finalCode;
+
+                if (docSnap.exists()) {
+                    // 已經存在，使用舊的
+                    finalCode = docSnap.data().code;
+                    console.log("使用已存在的折扣碼");
+                } else {
+                    // 2. 生成新的折扣碼
+                    finalCode = generateUniqueDiscountCode(userId);
+
+                    // 3. 儲存到 Firestore
+                    await window.firestore.setDoc(discountCodePath, {
+                        code: finalCode,
+                        userId: userId,
+                        email: email, // 儲存玩家 Email
+                        isUsed: false,
+                        generatedAt: new Date().toISOString(),
+                        gameCompleted: true,
+                    });
+                    console.log("成功生成並儲存新的折扣碼:", finalCode);
+                }
+
+                // 在介面上顯示折扣碼
+                if (discountCodeDisplay) discountCodeDisplay.textContent = finalCode;
+            } catch (error) {
+                console.error("生成或儲存折扣碼時發生錯誤:", error);
+                if (discountCodeDisplay) discountCodeDisplay.textContent = 'ERROR-TRY-AGAIN';
+                showMessage('error', '折扣碼生成失敗，請聯繫客服。');
+            }
+        }
+
+        // 複製折扣碼到剪貼簿 (使用 execCommand 確保 iFrame 環境相容性)
+        function copyCode() {
+            const code = document.getElementById('discountCodeDisplay')?.textContent;
+            if (!code || code === 'LOADING...' || code === 'ERROR-TRY-AGAIN') {
+                 showMessage('error', '請等待折扣碼生成完畢！');
+                 return;
+            }
+            try {
+                const tempInput = document.createElement('textarea');
+                tempInput.value = code;
+                document.body.appendChild(tempInput);
+                tempInput.select();
+                document.execCommand('copy');
+                document.body.removeChild(tempInput);
+                showMessage('success', '折扣碼已複製到剪貼簿！');
+            } catch (err) {
+                showMessage('error', '複製失敗，請手動複製代碼。');
+            }
+        }
+
+        // 檢查玩家是否已經完成遊戲
+        async function checkGameStatus() {
+             // 必須在認證完成後才能執行 Firestore 查詢
+             if (!window.isAuthReady || !window.currentUserId) return;
+
+            const userId = window.currentUserId;
+            const discountCodePath = window.firestore.getDiscountCodePath(userId);
+
+            try {
+                const docSnap = await window.firestore.getDoc(discountCodePath);
+                if (docSnap.exists() && docSnap.data().gameCompleted) {
+                    // 如果已完成，直接跳轉到完成頁面，並顯示已儲存的代碼
+                    gameState = 'COMPLETED';
+                    // 同步更新燈泡狀態
+                    lightsStatus = [true, true, true, true];
+                    renderGame();
+                    const discountCodeDisplay = document.getElementById('discountCodeDisplay');
+                    if (discountCodeDisplay) discountCodeDisplay.textContent = docSnap.data().code;
+                    showMessage('success', '歡迎回來！您的聖誕折扣碼已為您準備好。');
+                } else {
+                    // 否則開始遊戲
+                    renderGame();
+                }
+            } catch (error) {
+                console.error("檢查遊戲狀態時發生錯誤:", error);
+                // 即使出錯也嘗試渲染遊戲起點
+                renderGame(); 
+            }
+        }
+
+        // 監聽 Firebase 認證完成事件
+        document.addEventListener('authReady', () => {
+            console.log("Firebase Auth Ready. User ID:", window.currentUserId);
+            const authDisplay = document.getElementById('authStatus');
+            if (authDisplay) {
+                authDisplay.innerHTML = `
+                    <span class="text-xs">使用者 ID (用於折扣碼唯一性): </span>
+                    <code class="text-yellow-400 font-mono text-sm">${window.currentUserId || 'N/A'}</code>
+                `;
+            }
+
+            // 檢查玩家是否已經完成遊戲
+            checkGameStatus();
+        });
+
+        // 初始化時，如果 Firebase 未準備好，則顯示載入狀態，等待 authReady 事件
+        if (!window.isAuthReady) {
+            // 初始狀態顯示載入中，等待 authReady 觸發 checkGameStatus
+            // 如果 authReady 已被觸發，則直接呼叫 checkGameStatus
+            document.addEventListener('authReady', () => {
+                if (gameState === 'START') checkGameStatus();
+            });
+        } else {
+            checkGameStatus();
+        }
+
+    </script>
+</body>
+</html>
